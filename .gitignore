@@ -1,0 +1,12 @@
+data/
+outputs/preds/
+outputs/*.pt
+outputs/shap_values.npz
+outputs/xgb_forecast_2026.json
+outputs/bootstrap_reps.csv
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.claude/
+outputs/*.log

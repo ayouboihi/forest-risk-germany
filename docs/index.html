@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where will Germany's forest die next year? | Forest-loss forecast 2026</title>
+<meta name="description" content="National one-year-ahead forecast of forest canopy loss in Germany on a 500 m grid: XGBoost + ConvLSTM ensemble from Hansen GFC, DWD climate, MODIS and GRACE.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --text:#e6e8ec; --mute:#9aa3b2; --acc:#f59e0b; --fc:#a78bfa; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #map { position:absolute; inset:0 0 0 390px; background:#0f1115; }
+  #panel { position:absolute; left:0; top:0; bottom:0; width:390px; overflow-y:auto; padding:20px 20px 28px;
+    background:var(--panel); border-right:1px solid var(--line); }
+  h1 { font-size:19px; margin:0 0 6px; line-height:1.25; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.6px; color:var(--mute); margin:20px 0 8px; font-weight:600; }
+  .sub { color:var(--mute); margin:0 0 14px; font-size:13px; }
+  .seg { display:flex; gap:6px; margin:12px 0 14px; }
+  .seg button { flex:1; padding:7px 6px; border-radius:8px; border:1px solid var(--line); background:transparent;
+    color:var(--text); cursor:pointer; font:inherit; font-size:13px; }
+  .seg button.on { background:var(--acc); border-color:var(--acc); color:#111; font-weight:600; }
+  .year { font-size:28px; font-weight:700; letter-spacing:.5px; }
+  .tag { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; margin-left:8px; vertical-align:middle;
+    background:#3a2a12; color:#fcd34d; }
+  .tag.fc { background:#2e2350; color:#c4b5fd; }
+  input[type=range] { width:100%; accent-color:var(--acc); margin:10px 0 4px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row button { padding:6px 10px; border-radius:8px; border:1px solid var(--line); background:#1d212a; color:var(--text);
+    cursor:pointer; font:inherit; }
+  .row button.on { border-color:var(--fc); color:var(--fc); }
+  .kpi { font-size:13px; color:var(--mute); margin:12px 0 4px; }
+  .kpi b { color:var(--text); font-size:22px; }
+  #panel svg { display:block; width:100%; }
+  .legend { display:flex; height:10px; border-radius:4px; overflow:hidden; margin:6px 0 3px; }
+  .legend span { flex:1; }
+  .ticks { display:flex; justify-content:space-between; font-size:11px; color:var(--mute); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  td, th { padding:3px 4px; text-align:right; border-bottom:1px solid #222733; }
+  td:first-child, th:first-child { text-align:left; }
+  th { color:var(--mute); font-weight:500; }
+  tr.hl td { color:#c4b5fd; font-weight:600; }
+  .bar { display:inline-block; height:7px; background:var(--fc); border-radius:2px; vertical-align:middle; margin-right:5px; }
+  .note { font-size:12px; color:var(--mute); border-top:1px solid var(--line); margin-top:18px; padding-top:12px; }
+  .note a { color:var(--acc); }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#1d212a; color:var(--text); }
+  .pp b { font-size:14px; } .pp .m { color:var(--mute); font-size:12px; }
+  @media (max-width: 800px) {
+    #panel { position:relative; width:auto; height:auto; bottom:auto; border-right:0; border-bottom:1px solid var(--line); }
+    #map { position:relative; inset:auto; height:70vh; }
+  }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>Where will Germany&rsquo;s forest die next year?</h1>
+  <p class="sub">One-year-ahead forecast of forest canopy loss on a 500&nbsp;m grid (&asymp;700,000 forest cells). Ensemble of XGBoost and a ConvLSTM trained on Hansen GFC loss 2001&ndash;2025, DWD climate, MODIS, GRACE, terrain and soil.</p>
+
+  <div class="seg">
+    <button id="mF" class="on">Forecast 2026</button>
+    <button id="mH">Hindcast 2019&ndash;25</button>
+    <button id="mO">Observed 2001&ndash;25</button>
+  </div>
+
+  <div><span class="year" id="yLabel">2026</span><span class="tag fc" id="yTag">forecast</span></div>
+  <div id="yearCtl" style="display:none">
+    <input type="range" id="slider" min="0" max="0" value="0">
+    <div class="row"><button id="play">&#9654; Play</button><button id="prev">&lsaquo;</button><button id="next">&rsaquo;</button>
+      <button id="swap" style="display:none">Show observed</button></div>
+  </div>
+  <div class="kpi" id="kpiBox"></div>
+
+  <div class="legend" id="lg"></div>
+  <div class="ticks" id="lgT"></div>
+  <div class="ticks"><span>share of the standing forest lost in the year</span></div>
+  <div class="row" style="margin-top:8px"><span class="kpi" style="margin:0">Opacity</span>
+    <input type="range" id="op" min="20" max="100" value="90" style="flex:1;margin:0"></div>
+
+  <h2>Canopy loss in Germany, km&sup2; per year</h2>
+  <svg id="chart" viewBox="0 0 350 120"></svg>
+
+  <h2>Expected loss in 2026 by state</h2>
+  <table id="tbl"></table>
+
+  <h2>How good is the forecast?</h2>
+  <p class="kpi" style="margin-top:0">Tested on 2019&ndash;2025 with models trained on 2004&ndash;2018 only. <i>Top-10&nbsp;%</i>: share of next year&rsquo;s lost area inside the 10&nbsp;% of the forest ranked most at risk. <i>AP</i>: average precision for hotspots (&ge;&nbsp;5&nbsp;% loss; random &asymp;&nbsp;0.06).</p>
+  <table id="skill"></table>
+
+  <div class="note">
+    Hindcasts and the 2026 forecast use only information available at the end of the previous year. Values are expected shares of loss at 500&nbsp;m, an indication of landscapes at risk, not of single stands. Hansen loss includes salvage logging; an independent Landsat atlas (EFDA) attributes 55&nbsp;% of the 2019&ndash;2024 loss to wind/bark beetle.<br><br>
+    Data: Hansen GFC v1.13 (UMD), DWD CDC, MODIS (NASA), GRACE/GRACE-FO (COST-G GravIS, GFZ), Copernicus DEM, SoilGrids, EFDA v3.0 (Viana-Soto &amp; Senf). &middot;
+    <a href="https://github.com/ayouboihi/forest-risk-germany">Code &amp; paper</a> &middot; Ayoub Oihi
+  </div>
+</div>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map("map", { zoomSnap: 0.25, maxZoom: 13 }).fitBounds([[47.2, 5.8], [55.1, 15.1]]);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+  { maxZoom: 16, attribution: "Tiles &copy; Esri" }).addTo(map);
+map.createPane("ovl"); map.getPane("ovl").style.zIndex = 350;
+map.getPane("ovl").style.imageRendering = "pixelated";
+
+let M, overlay = null, mode = "F", years = [], cur = 0, showObs = false, timer = null;
+const $ = id => document.getElementById(id);
+const fmt = v => v.toLocaleString("en-US", { maximumFractionDigits: 0 });
+
+fetch("data/meta.json").then(r => r.json()).then(m => {
+  M = m;
+  $("lg").innerHTML = m.colors.map(c => `<span style="background:${c}"></span>`).join("");
+  $("lgT").innerHTML = ["0"].concat(m.breaks.map(b => String(+(100 * b).toFixed(2)) + "%"))
+    .filter((_, i) => i % 2 === 0).map(t => `<span>${t}</span>`).join("");
+  drawChart(); drawTables(); setMode("F");
+  fetch("data/states.geojson").then(r => r.json()).then(gj => {
+    L.geoJSON(gj, { style: { color: "#cbd5e1", weight: 0.8, fill: true, fillOpacity: 0 },
+      onEachFeature: (f, l) => l.on("click", e => L.popup().setLatLng(e.latlng).setContent(statePopup(f.properties.name)).openOn(map))
+    }).addTo(map);
+  });
+});
+
+function src() {
+  if (mode === "F") return "layers/forecast_2026.png";
+  if (mode === "H") return `layers/${showObs ? "obs" : "hind"}_${years[cur]}.png`;
+  return `layers/obs_${years[cur]}.png`;
+}
+
+function render() {
+  const url = src();
+  if (overlay) overlay.setUrl(url);
+  else overlay = L.imageOverlay(url, M.bounds, { pane: "ovl", opacity: $("op").value / 100 }).addTo(map);
+  const Y = mode === "F" ? 2026 : years[cur];
+  $("yLabel").textContent = Y;
+  const tag = $("yTag");
+  if (mode === "F") { tag.textContent = "forecast"; tag.className = "tag fc"; }
+  else if (mode === "H" && !showObs) { tag.textContent = `forecast made end of ${Y - 1}`; tag.className = "tag fc"; }
+  else { tag.textContent = "observed (Hansen)"; tag.className = "tag"; }
+  if (mode === "F") $("kpiBox").innerHTML = `Expected canopy loss in 2026: <b>${fmt(M.forecast_total)} km&sup2;</b><br><span style="font-size:11.5px">The map ranks risk well; national totals were off by up to a factor of two in past years.</span>`;
+  else {
+    let s = `Observed canopy loss in ${Y}: <b>${fmt(M.loss[Y])} km&sup2;</b>`;
+    if (mode === "H") {
+      const k = Y - 2019, ap = M.ap_by_year;
+      s += `<br>Hotspot precision (AP) ${Y}: ensemble <b style="font-size:15px;color:#c4b5fd">${ap.ensemble[k].toFixed(2)}</b> vs persistence ${ap.persistence[k].toFixed(2)}`;
+    }
+    $("kpiBox").innerHTML = s;
+  }
+  $("swap").textContent = showObs ? "Show forecast" : "Show observed";
+  $("swap").classList.toggle("on", showObs);
+  drawChart();
+}
+
+function setMode(m) {
+  mode = m; showObs = false; stop();
+  ["F", "H", "O"].forEach(k => $("m" + k).classList.toggle("on", k === m));
+  $("yearCtl").style.display = m === "F" ? "none" : "";
+  $("swap").style.display = m === "H" ? "" : "none";
+  years = m === "H" ? [2019, 2020, 2021, 2022, 2023, 2024, 2025]
+        : Array.from({ length: 25 }, (_, i) => 2001 + i);
+  $("slider").max = years.length - 1;
+  cur = m === "H" ? 2 : years.length - 1;
+  $("slider").value = cur;
+  render();
+}
+
+function drawChart() {
+  const ys = Object.keys(M.loss).map(Number).concat([2026]);
+  const vals = ys.map(y => y === 2026 ? M.forecast_total : M.loss[y]);
+  const W = 350, H = 120, top = 14, bot = 16, bw = W / ys.length, vmax = 2100;
+  const Yc = mode === "F" ? 2026 : years[cur];
+  let s = "";
+  [500, 1000, 1500, 2000].forEach(v => {
+    const y = H - bot - (H - top - bot) * v / vmax;
+    s += `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="#222733"/><text x="0" y="${y - 2}" fill="#6b7280" font-size="8">${v}</text>`;
+  });
+  ys.forEach((y, i) => {
+    const h = (H - top - bot) * vals[i] / vmax, x = i * bw + 1;
+    const col = y === 2026 ? "#a78bfa" : (y === Yc ? "#f59e0b" : (y >= 2018 ? "#c2410c" : "#4b5563"));
+    s += `<rect x="${x}" y="${H - bot - h}" width="${bw - 2}" height="${h}" fill="${col}" ${y === 2026 ? 'fill-opacity=".85"' : ""}><title>${y}: ${fmt(vals[i])} km²${y === 2026 ? " (forecast)" : ""}</title></rect>`;
+    if (y % 5 === 0 || y === 2026) s += `<text x="${x + bw / 2 - 1}" y="${H - 4}" fill="#9aa3b2" font-size="8" text-anchor="middle">${y === 2026 ? "26" : y}</text>`;
+  });
+  s += `<text x="${(2007 - 2001) * bw}" y="${H - bot - (H - top - bot) * M.loss[2007] / vmax - 3}" fill="#9aa3b2" font-size="8" text-anchor="middle">Kyrill</text>`;
+  $("chart").innerHTML = s;
+}
+
+function drawTables() {
+  const st = Object.entries(M.states).sort((a, b) => b[1][2] - a[1][2]);
+  const mx = Math.max(...st.map(s => s[1][2]));
+  $("tbl").innerHTML = `<tr><th>State</th><th>km&sup2;</th><th>% of forest</th></tr>` + st.map(([n, v]) =>
+    `<tr><td>${n}</td><td>${v[1].toFixed(0)}</td><td><span class="bar" style="width:${60 * v[2] / mx}px"></span>${v[2].toFixed(2)}</td></tr>`).join("");
+  const S = M.skill, rows = [["Persistence (last year&rsquo;s loss)", "persistence"], ["ConvLSTM", "convlstm"],
+    ["XGBoost", "xgb"], ["Ensemble", "ensemble"], ["XGBoost retrained yearly", "xgb_rolling"]];
+  $("skill").innerHTML = `<tr><th>Model</th><th>AP</th><th>Top-10&nbsp;%</th></tr>` + rows.map(([l, k]) =>
+    `<tr class="${k === "ensemble" ? "hl" : ""}"><td>${l}</td><td>${S[k].ap.toFixed(2)}</td><td>${Math.round(100 * S[k].cap10)}&nbsp;%</td></tr>`).join("");
+}
+
+function statePopup(name) {
+  const v = M.states[name];
+  if (!v) return `<b>${name}</b>`;
+  return `<div class="pp"><b>${name}</b><br><span class="m">Forest (Hansen, &ge;30&nbsp;% cover): ${fmt(v[0])} km&sup2;</span><br>
+    Expected canopy loss 2026: <b>${v[1].toFixed(1)} km&sup2;</b> (${v[2].toFixed(2)}&nbsp;% of standing forest)</div>`;
+}
+
+const stop = () => { if (timer) { clearInterval(timer); timer = null; $("play").innerHTML = "&#9654; Play"; } };
+const step = d => { cur = (cur + d + years.length) % years.length; $("slider").value = cur; render(); };
+$("slider").oninput = () => { cur = +$("slider").value; render(); };
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("play").onclick = () => {
+  if (timer) return stop();
+  $("play").innerHTML = "&#10074;&#10074; Pause"; timer = setInterval(() => step(1), 900);
+};
+$("swap").onclick = () => { showObs = !showObs; render(); };
+$("op").oninput = () => overlay && overlay.setOpacity($("op").value / 100);
+["F", "H", "O"].forEach(k => $("m" + k).onclick = () => setMode(k));
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Two environments were used on Windows: "geoenv" (everything except step 8) and "torchenv" (step 8, PyTorch).
+name: forestrisk
+channels: [conda-forge]
+dependencies:
+  - python=3.11
+  - numpy
+  - scipy
+  - pandas
+  - geopandas
+  - rasterio
+  - pyproj
+  - xarray
+  - rioxarray
+  - netcdf4
+  - matplotlib
+  - pillow
+  - scikit-learn
+  - xgboost
+  - shap
+  - pystac-client
+  - planetary-computer
+  - pytorch
+  - pytest
