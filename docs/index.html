@@ -176,7 +176,7 @@ function drawChart() {
     const h = (H - top - bot) * vals[i] / vmax, x = i * bw + 1;
     const col = y === 2026 ? "#a78bfa" : (y === Yc ? "#f59e0b" : (y >= 2018 ? "#c2410c" : "#4b5563"));
     s += `<rect x="${x}" y="${H - bot - h}" width="${bw - 2}" height="${h}" fill="${col}" ${y === 2026 ? 'fill-opacity=".85"' : ""}><title>${y}: ${fmt(vals[i])} km²${y === 2026 ? " (forecast)" : ""}</title></rect>`;
-    if (y % 5 === 0 || y === 2026) s += `<text x="${x + bw / 2 - 1}" y="${H - 4}" fill="#9aa3b2" font-size="8" text-anchor="middle">${y === 2026 ? "26" : y}</text>`;
+    if ((y % 5 === 0 && y < 2025) || y === 2026) s += `<text x="${y === 2026 ? W : x + bw / 2 - 1}" y="${H - 4}" fill="${y === 2026 ? "#c4b5fd" : "#9aa3b2"}" font-size="8" text-anchor="${y === 2026 ? "end" : "middle"}">${y}</text>`;
   });
   s += `<text x="${(2007 - 2001) * bw}" y="${H - bot - (H - top - bot) * M.loss[2007] / vmax - 3}" fill="#9aa3b2" font-size="8" text-anchor="middle">Kyrill</text>`;
   $("chart").innerHTML = s;
