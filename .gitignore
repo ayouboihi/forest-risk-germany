@@ -1,4 +1,4 @@
-data/
+/data/
 outputs/preds/
 outputs/*.pt
 outputs/shap_values.npz
